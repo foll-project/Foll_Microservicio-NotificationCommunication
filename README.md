@@ -40,7 +40,35 @@ La inbox distingue procesamiento y resultado de entrega. Como en el monolito, fa
 
 `ApplyMigrationsOnStartup=true` en Development. La base local fue creada con su migración inicial, con cinco tablas del esquema `notification`: notificaciones, SMS, tokens push, enlaces e inbox. Las migraciones están desactivadas por defecto fuera de desarrollo.
 
-Push y SMS permanecen en Fake: permiten desarrollar y registrar resultados sin envío externo. No se cambiaron a Firebase/Twilio ni se enviaron mensajes reales.
+Push permanece en Fake. SMS admite Fake, Twilio e Infobip. Sin overrides, appsettings.json mantiene Fake; el archivo local .env selecciona Infobip para las pruebas.
+
+### SMS con Infobip
+
+El backend carga automáticamente `.env` desde el directorio de trabajo antes de crear la configuración. Las variables de entorno existentes tienen prioridad; los argumentos de línea de comandos conservan la prioridad de ASP.NET. Ejecutar desde la raíz de este microservicio. No guardar la API key en el frontend.
+
+Si no existe `.env`, copiar `.env.example` a `.env`. Completar `Sms__ApiKey` y `Sms__BaseUrl` con los datos del portal de Infobip (URL HTTPS base sin `/sms/3/messages`). El remitente `Sms__FromPhoneNumber=InfoSMS` sirve para pruebas; usar el remitente autorizado de la cuenta cuando corresponda. La API key requiere permiso `sms:message:send`. En una cuenta trial, verificar el teléfono destinatario en Infobip.
+
+Iniciar con `dotnet run --launch-profile http`, con Care, Emergency, PostgreSQL y RabbitMQ disponibles. Crear/usar un paciente con un contacto de emergencia que tenga el teléfono verificado y provocar una apertura de incidente de caída mediante el flujo existente de Emergency. Notifications consumirá el evento y enviará el SMS con enlace temporal. Para repetir la prueba usar otro incidente: se conserva la deduplicación por incidente y teléfono, incluso si el intento anterior falló.
+
+No se modificaron las reglas de fallback: los contactos de emergencia reciben SMS por caída; los cuidadores reciben SMS cuando no tienen tokens push o todos sus tokens activos resultan inválidos. Los demás eventos no disparan SMS. `Notifications:PublicBaseUrl` debe ser accesible desde el teléfono para abrir el enlace de ubicación; localhost solo funciona en la máquina de desarrollo.
+
+Se conserva el registro `SmsNotificationLogs`: `Sent` indica aceptación del proveedor y guarda su `messageId`; no confirma entrega al teléfono. Los errores HTTP, rechazos y respuestas inválidas se registran como `Failed`. No se reintentan automáticamente envíos ambiguos por timeout para evitar duplicados, ni se agregaron webhooks de entrega.
+
+Pruebas sin envío real: `dotnet test tests/Foll.NotificationCommunication.Tests.csproj`. La suite del adaptador verifica autenticación, formato del request, aceptación, rechazo, configuración incompleta y fallos HTTP/red con un transporte simulado.
+
+Referencia: https://www.infobip.com/docs/developer-resources/quickstart
+
+### Correo con Brevo
+
+El `.env` local incluye `Email__Provider=Brevo`, `Email__ApiKey=` y `Email__SenderEmail=`. Completar una API key v3 de Brevo (no la clave SMTP) y un remitente registrado/verificado en Brevo. `Email__SenderName=Foll` configura el nombre visible. La URL del proveedor es fija: `https://api.brevo.com/v3/smtp/email`. No requiere paquetes adicionales ni migraciones. Sin configuración, el proveedor por defecto es `Disabled`; para desactivar los correos usar `Email__Provider=Disabled`.
+
+Reiniciar/recompilar IAM, Care y Notifications: la consulta interna protegida IAM → Care → Notifications incluye ahora el email del usuario. Los contratos conservan los campos previos y toleran email ausente. No se agregaron consultas desde Notifications a IAM ni cambios en la autenticación. Un servicio que siga ejecutando la versión anterior puede devolver destinatarios sin correo.
+
+Una nueva caída con `incidentKey` envía correo adicional a los cuidadores devueltos por Care (incluido el principal) que tengan email. Puede ser Gmail u otro proveedor. Los contactos de emergencia sin cuenta siguen usando SMS. El correo contiene el aviso y un enlace temporal de ubicación; no depende del éxito de push ni de SMS. Los demás eventos no envían correo. Se deduplican emails dentro del evento y el registro previo por usuario/incidente impide reintentos automáticos, incluso tras fallo. No se garantiza exactamente una vez ante rollback de transacción o múltiples réplicas, como en los proveedores existentes.
+
+Los resultados se guardan en `notification.notification_logs` con `notification_channel='Email'`, destinatario/incidente en `data_json`, estado, error y `provider_message_id`. Estos registros no aparecen en el listado de notificaciones de la app ni publican un segundo evento SignalR. `Sent` significa aceptación por Brevo, no entrega confirmada en Gmail; revisar los logs transaccionales de Brevo para rebotes/entrega y la carpeta spam del destinatario. Fallos capturados del proveedor se registran sin modificar el resultado previo de SMS/push. Las pruebas usan HTTP simulado; la prueba real requiere completar API key y remitente.
+
+Referencia: https://developers.brevo.com/docs/send-a-transactional-email
 
 ```powershell
 dotnet tool restore

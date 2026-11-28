@@ -23,11 +23,12 @@ public class HttpAndGatewayTests
     {
         using var client = Client(request => new(HttpStatusCode.OK) { Content = JsonContent.Create(new
         {
-            patientId = 25, userRecipients = new[] { new { userId = 7, fullName = "Ana", phoneNumber = "999999999" }, new { userId = 7, fullName = "Ana", phoneNumber = "999999999" } },
+            patientId = 25, userRecipients = new[] { new { userId = 7, fullName = "Ana", phoneNumber = "999999999", email = "ana@gmail.com" }, new { userId = 7, fullName = "Ana", phoneNumber = "999999999", email = "ana@gmail.com" } },
             emergencyContacts = new[] { new { emergencyContactId = 1, fullName = "Contacto", phoneNumber = "988888888" } }
         }) });
         var result = await new PatientRecipientsGateway(client).GetRecipientsForPatientAsync(25);
         Assert.Single(result!.PushRecipients); Assert.Single(result.SmsRecipients);
+        Assert.Equal("ana@gmail.com", result.PushRecipients.Single().Email);
     }
     [Fact] public async Task CareOutageIsRetryableRatherThanAnEmptyRecipientList()
     {

@@ -1,0 +1,4 @@
+# Reqnroll code-behind is generated in obj; execution artifacts stay local.
+TestResults/
+*.feature.cs
+

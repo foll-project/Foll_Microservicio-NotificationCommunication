@@ -10,6 +10,9 @@ using foll_notifications.NotificationCommunication.Domain.Model.Enums;
 using foll_notifications.NotificationCommunication.Domain.Repositories;
 using foll_notifications.Shared.Domain.Repositories;
 using Xunit;
+using foll_notifications.ExternalServices.Infrastructure.Configuration;
+using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Logging.Abstractions;
 namespace Foll.Notifications.Tests;
 public class NotificationDeliveryTests
 {
@@ -40,11 +43,47 @@ public class NotificationDeliveryTests
         await f.Service.Handle(f.Command(NotificationType.LowBattery));
         Assert.Equal(NotificationStatus.Failed, Assert.Single(f.Logs.Items).NotificationStatus); Assert.Empty(f.Sms.Requests);
     }
+    [Fact] public async Task FallEmailsCaregiverEvenWhenPushSucceedsWithoutAddingRealtimeItem()
+    {
+        var f = new Fixture(); f.Recipients.Email = "ana@gmail.com";
+        f.Tokens.Items.Add(new(7, "token", PushPlatform.Web, "Browser", DateTime.UtcNow));
+        await f.Service.Handle(f.Command(NotificationType.FallDetected));
+        Assert.Equal("ana@gmail.com", Assert.Single(f.Email.Requests).Email);
+        Assert.Contains("http://test/location", f.Email.Requests[0].Text);
+        Assert.Equal(1, f.Realtime.Count);
+        Assert.Equal(NotificationStatus.Sent, f.Logs.Items.Single(n => n.NotificationChannel == NotificationChannel.Email).NotificationStatus);
+        var visible = await new foll_notifications.NotificationCommunication.Application.Internal.QueryServices.NotificationQueryService(f.Logs)
+            .Handle(new foll_notifications.NotificationCommunication.Domain.Model.Queries.ListNotificationsForUserQuery(7));
+        Assert.Equal(NotificationChannel.Push, Assert.Single(visible).NotificationChannel);
+    }
+    [Fact] public async Task BrevoFailureDoesNotChangeSmsAndDoesNotDuplicateOnSameIncident()
+    {
+        var f = new Fixture(); f.Recipients.Email = "ana@gmail.com";
+        f.Email.Result = new(false, null, "Brevo unavailable");
+        var command = f.Command(NotificationType.FallDetected);
+        await f.Service.Handle(command);
+        await f.Service.Handle(command);
+        Assert.Single(f.Email.Requests);
+        Assert.Single(f.Sms.Requests);
+        Assert.Equal(NotificationStatus.Sent, Assert.Single(f.SmsLogs.Items).NotificationStatus);
+        Assert.Equal(NotificationStatus.Failed, f.Logs.Items.Single(n => n.NotificationChannel == NotificationChannel.Email).NotificationStatus);
+    }
+    [Fact] public async Task OtherEventsAndDisabledEmailDoNotSendEmail()
+    {
+        var f = new Fixture(); f.Recipients.Email = "ana@gmail.com";
+        await f.Service.Handle(f.Command(NotificationType.LowBattery));
+        f.EmailOptions.Provider = "Disabled";
+        await f.Service.Handle(f.Command(NotificationType.FallDetected));
+        Assert.Empty(f.Email.Requests);
+    }
     private sealed class Fixture
     {
         public Logs Logs { get; } = new(); public Tokens Tokens { get; } = new(); public SmsLogs SmsLogs { get; } = new();
         public Recipients Recipients { get; } = new(); public Push Push { get; } = new(); public Sms Sms { get; } = new(); public Realtime Realtime { get; } = new();
-        public NotificationCommandService Service => new(Logs, Tokens, Recipients, Realtime, Push, Sms, SmsLogs, new Links(), new Unit());
+        public Email Email { get; } = new();
+        public EmailOptions EmailOptions { get; } = new() { Provider = "Brevo" };
+        public NotificationCommandService Service => new(Logs, Tokens, Recipients, Realtime, Push, Sms, SmsLogs, new Links(), new Unit(),
+            new EmergencyEmailService(Email, Options.Create(EmailOptions), Logs, new Links(), new Unit(), NullLogger<EmergencyEmailService>.Instance));
         public CreateNotificationFromEventCommand Command(NotificationType type) => new(25, 1001, null, type, "Alerta", "Mensaje", JsonSerializer.Serialize(new Dictionary<string,string> { ["incidentKey"] = Guid.NewGuid().ToString() }));
     }
     private class Repo<T> : IBaseRepository<T> where T : class
@@ -73,7 +112,15 @@ public class NotificationDeliveryTests
     private sealed class Recipients : IPatientNotificationAccessService
     {
         public IReadOnlyCollection<PatientSmsRecipientDto> Contacts = [];
-        public Task<PatientNotificationRecipientsDto?> GetRecipientsForPatientAsync(long id) => Task.FromResult<PatientNotificationRecipientsDto?>(new(id, [new(id,7,"Ana","999999999")], Contacts));
+        public string? Email;
+        public Task<PatientNotificationRecipientsDto?> GetRecipientsForPatientAsync(long id) => Task.FromResult<PatientNotificationRecipientsDto?>(new(id, [new(id,7,"Ana","999999999",Email)], Contacts));
+    }
+    private sealed class Email : IEmailNotificationSender
+    {
+        public List<EmailNotificationRequest> Requests { get; } = [];
+        public EmailNotificationResult Result = new(true, "brevo-id", null);
+        public Task<EmailNotificationResult> SendAsync(EmailNotificationRequest request, CancellationToken ct = default)
+        { Requests.Add(request); return Task.FromResult(Result); }
     }
     private sealed class Push : IPushNotificationSender { public PushNotificationResult Result = PushNotificationResult.Sent("provider-id"); public Task<PushNotificationResult> SendAsync(PushNotificationRequest r, CancellationToken ct = default) => Task.FromResult(Result); }
     private sealed class Sms : ISmsNotificationSender

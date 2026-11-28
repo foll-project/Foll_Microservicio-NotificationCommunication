@@ -1,4 +1,5 @@
 using System.Text;
+using foll_notifications.ExternalServices.Infrastructure.Email;
 using foll_notifications.ExternalServices.Application.OutboundServices;
 using foll_notifications.ExternalServices.Infrastructure.Configuration;
 using foll_notifications.ExternalServices.Infrastructure.Push;
@@ -23,6 +24,8 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
+// Local secrets stay in this backend; deployment environment variables take precedence.
+DotNetEnv.Env.NoClobber().Load();
 var builder = WebApplication.CreateBuilder(args);
 var secret = builder.Configuration["JwtSettings:Secret"];
 if (string.IsNullOrWhiteSpace(secret) || Encoding.ASCII.GetByteCount(secret) < 32) throw new InvalidOperationException("Configure JwtSettings:Secret de IAM (32 bytes mínimo).");
@@ -57,6 +60,11 @@ builder.Services.AddSwaggerGen(o =>
 });
 builder.Services.Configure<NotificationOptions>(builder.Configuration.GetSection("Notifications"));
 builder.Services.Configure<SmsOptions>(builder.Configuration.GetSection("Sms"));
+builder.Services.Configure<EmailOptions>(builder.Configuration.GetSection("Email"));
+builder.Services.AddScoped<IEmergencyEmailService, EmergencyEmailService>();
+builder.Services.AddHttpClient<IEmailNotificationSender, BrevoEmailNotificationSender>(c => c.Timeout = TimeSpan.FromSeconds(15))
+    .RedactLoggedHeaders(["api-key"])
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 builder.Services.Configure<FirebaseOptions>(builder.Configuration.GetSection("Firebase"));
 builder.Services.AddScoped<IUnitOfWork, UnitOfWork>();
 builder.Services.AddScoped<INotificationLogRepository, NotificationLogRepository>();
@@ -91,6 +99,10 @@ if (pushProvider.Equals("Firebase", StringComparison.OrdinalIgnoreCase)) builder
 else if (pushProvider.Equals("Fake", StringComparison.OrdinalIgnoreCase)) builder.Services.AddScoped<IPushNotificationSender, FakePushNotificationSender>();
 else throw new InvalidOperationException("PushProvider no soportado.");
 if (smsProvider.Equals("Twilio", StringComparison.OrdinalIgnoreCase)) builder.Services.AddScoped<ISmsNotificationSender, TwilioSmsNotificationSender>();
+else if (smsProvider.Equals("Infobip", StringComparison.OrdinalIgnoreCase))
+    builder.Services.AddHttpClient<ISmsNotificationSender, InfobipSmsNotificationSender>(c => c.Timeout = TimeSpan.FromSeconds(30))
+        .RedactLoggedHeaders(["Authorization"])
+        .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 else if (smsProvider.Equals("Fake", StringComparison.OrdinalIgnoreCase)) builder.Services.AddScoped<ISmsNotificationSender, FakeSmsNotificationSender>();
 else throw new InvalidOperationException("Sms:Provider no soportado.");
 if (builder.Configuration.GetValue("Inbox:Enabled", true)) builder.Services.AddHostedService<NotificationInboxWorker>();
