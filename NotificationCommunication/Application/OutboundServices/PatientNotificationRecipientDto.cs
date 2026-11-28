@@ -9,7 +9,8 @@ public record PatientPushRecipientDto(
     long PatientId,
     long UserId,
     string FullName,
-    string? PhoneNumber);
+    string? PhoneNumber,
+    string? Email = null);
 
 public record PatientSmsRecipientDto(
     long PatientId,

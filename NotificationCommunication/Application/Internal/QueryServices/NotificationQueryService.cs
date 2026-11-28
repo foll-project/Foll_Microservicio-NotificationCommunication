@@ -16,7 +16,8 @@ public class NotificationQueryService : INotificationQueryService
 
     public async Task<IReadOnlyCollection<NotificationLog>> Handle(ListNotificationsForUserQuery query)
     {
-        return await _notificationLogRepository.ListByUserIdAsync(query.UserId);
+        var logs = await _notificationLogRepository.ListByUserIdAsync(query.UserId);
+        return logs.Where(log => log.NotificationChannel != foll_notifications.NotificationCommunication.Domain.Model.Enums.NotificationChannel.Email).ToArray();
     }
 
     public async Task<NotificationLog?> Handle(GetNotificationByIdQuery query)

@@ -23,6 +23,7 @@ public class NotificationCommandService : INotificationCommandService
     private readonly ISmsNotificationLogRepository _smsNotificationLogRepository;
     private readonly IEmergencyLocationLinkService _emergencyLocationLinkService;
     private readonly IUnitOfWork _unitOfWork;
+    private readonly IEmergencyEmailService _emergencyEmailService;
 
     public NotificationCommandService(
         INotificationLogRepository notificationLogRepository,
@@ -33,7 +34,8 @@ public class NotificationCommandService : INotificationCommandService
         ISmsNotificationSender smsNotificationSender,
         ISmsNotificationLogRepository smsNotificationLogRepository,
         IEmergencyLocationLinkService emergencyLocationLinkService,
-        IUnitOfWork unitOfWork)
+        IUnitOfWork unitOfWork,
+        IEmergencyEmailService emergencyEmailService)
     {
         _notificationLogRepository = notificationLogRepository;
         _userPushTokenRepository = userPushTokenRepository;
@@ -44,6 +46,7 @@ public class NotificationCommandService : INotificationCommandService
         _smsNotificationLogRepository = smsNotificationLogRepository;
         _emergencyLocationLinkService = emergencyLocationLinkService;
         _unitOfWork = unitOfWork;
+        _emergencyEmailService = emergencyEmailService;
     }
 
     public async Task<long> Handle(CreateNotificationFromEventCommand command)
@@ -151,6 +154,9 @@ public class NotificationCommandService : INotificationCommandService
         await _unitOfWork.CompleteAsync();
         foreach (var notification in notifications)
             await _notificationRealtimePublisher.PublishCreatedAsync(notification);
+
+        if (shouldSendEmergencySms)
+            await _emergencyEmailService.SendAsync(command, incidentKey!.Value, recipients.PushRecipients);
 
         return notifications.Count > 0 ? notifications[0].NotificationLogId : 0;
     }
