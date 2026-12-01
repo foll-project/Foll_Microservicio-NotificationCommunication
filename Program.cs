@@ -27,6 +27,7 @@ using Microsoft.OpenApi.Models;
 // Local secrets stay in this backend; deployment environment variables take precedence.
 DotNetEnv.Env.NoClobber().Load();
 var builder = WebApplication.CreateBuilder(args);
+builder.WebHost.UseUrls($"http://0.0.0.0:{Environment.GetEnvironmentVariable("PORT") ?? "8080"}");
 var secret = builder.Configuration["JwtSettings:Secret"];
 if (string.IsNullOrWhiteSpace(secret) || Encoding.ASCII.GetByteCount(secret) < 32) throw new InvalidOperationException("Configure JwtSettings:Secret de IAM (32 bytes mínimo).");
 if (builder.Configuration.GetValue("Inbox:PollIntervalMilliseconds", 500) <= 0 || builder.Configuration.GetValue("Telemetry:Capacity", 1000) <= 0) throw new InvalidOperationException("Opciones de workers inválidas.");
@@ -114,6 +115,7 @@ if (builder.Configuration.GetValue("ApplyMigrationsOnStartup", false))
 }
 if (app.Environment.IsDevelopment() || builder.Configuration.GetValue<bool>("Swagger:Enabled")) { app.UseSwagger(); app.UseSwaggerUI(); }
 app.UseCors("Frontend"); app.UseAuthentication(); app.UseAuthorization();
+app.MapGet("/health", () => Results.Ok("OK")).AllowAnonymous();
 app.MapGet("/health/live", () => Results.Ok(new { service = "NotificationCommunication", status = "alive" }));
 app.MapGet("/health/ready", async (AppDbContext db, CancellationToken ct) =>
 {
